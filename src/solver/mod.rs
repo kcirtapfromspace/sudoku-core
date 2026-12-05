@@ -123,6 +123,25 @@ impl Solver {
     /// callers from looping on the same elimination when they recalculate
     /// candidates from scratch between calls.
     pub fn get_next_placement(&self, grid: &Grid) -> Option<Hint> {
+        self.trace_placement(grid, |_, _| {})
+    }
+
+    /// Visit every verified deduction up to and including the next placement.
+    /// The board passed to the visitor contains the candidate masks immediately
+    /// before that deduction. The caller's board and pencil marks are untouched.
+    pub fn visit_next_placement(
+        &self,
+        grid: &Grid,
+        mut visit: impl FnMut(&Grid, &Hint),
+    ) -> Option<Hint> {
+        self.trace_placement(grid, |before, finding| visit(before, &finding.to_hint()))
+    }
+
+    fn trace_placement(
+        &self,
+        grid: &Grid,
+        mut observe: impl FnMut(&Grid, &Finding),
+    ) -> Option<Hint> {
         let mut working = grid.deep_clone();
         working.recalculate_candidates();
 
@@ -140,6 +159,7 @@ impl Solver {
                     InferenceResult::Placement { cell, value } => {
                         let pos = idx_to_pos(*cell);
                         if solution.get(pos) == Some(*value) {
+                            observe(&working, &finding);
                             return Some(finding.to_hint());
                         }
                         // Unsound placement — chaining corrupted state
@@ -152,6 +172,7 @@ impl Solver {
                             // Unsound elimination — stop chaining
                             break;
                         }
+                        observe(&working, &finding);
                         apply_finding(&mut working, &finding);
                     }
                 }
@@ -161,7 +182,14 @@ impl Solver {
         }
 
         // Fall back to backtracking hint (always correct)
-        backtrack::find_backtracking_hint(&working).map(|f| f.to_hint())
+        let fallback = backtrack::find_backtracking_hint(&working)?;
+        if let InferenceResult::Placement { cell, value } = fallback.inference {
+            if solution.get(idx_to_pos(cell)) == Some(value) {
+                observe(&working, &fallback);
+                return Some(fallback.to_hint());
+            }
+        }
+        None
     }
 
     /// Rate the difficulty of a puzzle.

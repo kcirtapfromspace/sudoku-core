@@ -426,3 +426,43 @@ fn arithmetic_hint_rejects_invalid_candidate_bits_before_building_solver_state()
         assert_eq!(serde_json::to_value(&grid).unwrap(), before);
     }
 }
+
+#[test]
+fn visits_the_eliminations_that_make_a_rated_single_possible() {
+    let mut grid = Grid::from_string(
+        "8..........36....5.7..9.2...5...7.......457.....1...3...1....68..85...1..9....4..",
+    )
+    .unwrap();
+    let solver = Solver::new();
+    for _ in 0..5 {
+        let hint = solver.get_next_placement(&grid).unwrap();
+        let HintType::SetValue { pos, value } = hint.hint_type else {
+            panic!()
+        };
+        grid.set_cell_unchecked(pos, Some(value));
+    }
+    let original = grid.to_string_compact();
+    let target = Position::new(0, 3);
+    let mut ruled_out = Vec::new();
+    let placement = solver
+        .visit_next_placement(&grid, |before, hint| match &hint.hint_type {
+            HintType::EliminateCandidates { pos, values } if *pos == target => {
+                for &v in values {
+                    assert!(before.get_candidates(target).contains(v));
+                    assert!(!ruled_out.contains(&v));
+                    if hint.technique == Technique::DynamicForcingChain {
+                        ruled_out.push(v);
+                    }
+                }
+            }
+            HintType::SetValue { pos, value } => {
+                assert_eq!((*pos, *value), (target, 7));
+                assert_eq!(before.get_candidates(target).single_value(), Some(7));
+            }
+            _ => {}
+        })
+        .unwrap();
+    assert_eq!(ruled_out, [2, 3, 4]);
+    assert_eq!(placement.technique, Technique::NakedSingle);
+    assert_eq!(grid.to_string_compact(), original);
+}
