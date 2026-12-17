@@ -209,3 +209,46 @@ fn solving_a_custom_thermometer_keeps_the_rule_in_every_working_copy() {
         assert_eq!(grid.empty_count(), 1);
     }
 }
+
+#[test]
+fn candidates_follow_thermometer_order_through_replacements_and_clears() {
+    let low = p(0, 0);
+    let high = p(3, 3);
+    let mut grid =
+        Grid::new_with_constraints(vec![Box::new(ThermoConstraint::new(vec![low, high]))]);
+    grid.set_cell(low, 6).unwrap();
+    assert_eq!(grid.get_candidates(high).to_vec(), [7, 8, 9]);
+    assert_eq!(grid.compute_candidates(high), grid.get_candidates(high));
+    grid.cell_mut(high).remove_candidate(9);
+    grid.set_cell(low, 4).unwrap();
+    // A manual elimination stays removed when its legality hasn't changed.
+    assert_eq!(grid.get_candidates(high).to_vec(), [5, 6, 7, 8]);
+    grid.clear_cell(low).unwrap();
+    assert_eq!(grid.get_candidates(high).to_vec(), [1, 2, 3, 4, 5, 6, 7, 8]);
+    grid.set_given(high, 3);
+    assert_eq!(grid.get_candidates(low).to_vec(), [1, 2]);
+    grid.recalculate_candidates();
+    assert_eq!(grid.get_candidates(low).to_vec(), [1, 2]);
+}
+
+#[test]
+fn cage_candidates_respect_sum_and_other_constraints() {
+    let first = p(0, 0);
+    let last = p(3, 3);
+    let mut grid = Grid::new_killer(vec![
+        KillerCageConstraint::new(vec![first, last], 6),
+        KillerCageConstraint::new(vec![p(8, 8)], 9),
+    ]);
+    assert_eq!(grid.get_candidates(p(8, 8)).to_vec(), [9]);
+    grid.set_given(p(3, 5), 4);
+    grid.set_cell(first, 2).unwrap();
+    assert!(grid.get_candidates(last).is_empty());
+    grid.set_cell(first, 1).unwrap();
+    assert_eq!(grid.get_candidates(last).to_vec(), [5]);
+    grid.clear_cell(first).unwrap();
+    for pos in Position::all_9x9().filter(|&pos| grid.get(pos).is_none()) {
+        let expected: Vec<_> = (1..=9).filter(|&d| grid.is_valid_move(pos, d)).collect();
+        assert_eq!(grid.get_candidates(pos).to_vec(), expected);
+        assert_eq!(grid.compute_candidates(pos).to_vec(), expected);
+    }
+}

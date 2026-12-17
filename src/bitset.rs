@@ -75,8 +75,7 @@ impl BitSet {
     /// Iterate over all values in the bitset
     pub fn iter(&self) -> BitSetIter {
         BitSetIter {
-            bits: self.0,
-            current: 1,
+            bits: self.0 & !1, // Values are one-based, including for raw masks.
         }
     }
 
@@ -117,21 +116,18 @@ impl BitSet {
 /// Iterator over values in a BitSet
 pub struct BitSetIter {
     bits: u16,
-    current: u8,
 }
 
 impl Iterator for BitSetIter {
     type Item = u8;
 
     fn next(&mut self) -> Option<Self::Item> {
-        while self.current < 16 {
-            let value = self.current;
-            self.current += 1;
-            if (self.bits & (1u16 << value)) != 0 {
-                return Some(value);
-            }
+        if self.bits == 0 {
+            return None;
         }
-        None
+        let value = self.bits.trailing_zeros() as u8;
+        self.bits &= self.bits - 1;
+        Some(value)
     }
 }
 

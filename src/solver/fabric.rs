@@ -4,6 +4,13 @@
 //! "which sectors does cell C belong to?". All engines operate on `&CandidateFabric`.
 
 use crate::{BitSet, Grid, Position};
+use std::sync::LazyLock;
+
+// The classic topology is identical for every puzzle and every solve step.
+pub(crate) static CLASSIC_PEERS: LazyLock<[[u8; 20]; 81]> =
+    LazyLock::new(|| std::array::from_fn(compute_peers));
+static CELL_SECTORS: LazyLock<[[usize; 3]; 81]> =
+    LazyLock::new(|| std::array::from_fn(compute_cell_sectors));
 
 /// Sector index convention: 0..8 = rows, 9..17 = columns, 18..26 = boxes.
 pub const SECTOR_ROW_BASE: usize = 0;
@@ -22,9 +29,9 @@ pub struct CandidateFabric {
     /// Candidate count per sector per digit
     pub sector_digit_count: [[u8; 9]; 27],
     /// Which 3 sectors each cell belongs to: [row_sector, col_sector, box_sector]
-    pub cell_sectors: [[usize; 3]; 81],
+    pub cell_sectors: &'static [[usize; 3]; 81],
     /// Precomputed 20 peers per cell (cells in same row/col/box, excluding self)
-    pub peers: [[u8; 20]; 81],
+    pub peers: &'static [[u8; 20]; 81],
     /// Number of empty cells
     pub empty_count: usize,
     /// Whether cell is a given
@@ -136,17 +143,11 @@ impl CandidateFabric {
             values: [None; 81],
             sector_digit_cells: [[0u16; 9]; 27],
             sector_digit_count: [[0u8; 9]; 27],
-            cell_sectors: [[0; 3]; 81],
-            peers: [[0; 20]; 81],
+            cell_sectors: &CELL_SECTORS,
+            peers: &CLASSIC_PEERS,
             empty_count: 0,
             is_given: [false; 81],
         };
-
-        // Precompute static topology
-        for idx in 0..81 {
-            fab.cell_sectors[idx] = compute_cell_sectors(idx);
-            fab.peers[idx] = compute_peers(idx);
-        }
 
         // Populate cell data from grid
         for idx in 0..81 {
@@ -323,8 +324,8 @@ impl CandidateFabric {
     /// View into Sector Space: house memberships and peer relationships.
     pub fn sector_space(&self) -> SectorSpaceView<'_> {
         SectorSpaceView {
-            cell_sectors: &self.cell_sectors,
-            peers: &self.peers,
+            cell_sectors: self.cell_sectors,
+            peers: self.peers,
         }
     }
 }

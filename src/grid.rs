@@ -1,5 +1,6 @@
 use crate::{
     constraint::{classic_constraints, x_sudoku_constraints},
+    solver::fabric::{idx_to_pos, pos_to_idx, CLASSIC_PEERS},
     BitSet, Cell, ConstraintBox, KillerCageConstraint, Position,
 };
 use serde::{Deserialize, Serialize};
@@ -115,13 +116,15 @@ impl Grid {
 
     /// Create a grid with custom constraints
     pub fn new_with_constraints(constraints: Vec<ConstraintBox>) -> Self {
-        Self {
+        let mut grid = Self {
             cells: std::array::from_fn(|_| std::array::from_fn(|_| Cell::new_empty())),
             constraints: Arc::new(constraints),
             standard_sudoku_constraints: false,
             variant: GridVariant::Classic,
             killer_cages: Vec::new(),
-        }
+        };
+        grid.recalculate_candidates();
+        grid
     }
 
     /// Create a Killer Sudoku grid with the given cages
@@ -134,13 +137,15 @@ impl Grid {
             constraints.push(Box::new(cage));
         }
 
-        Self {
+        let mut grid = Self {
             cells: std::array::from_fn(|_| std::array::from_fn(|_| Cell::new_empty())),
             constraints: Arc::new(constraints),
             standard_sudoku_constraints: true,
             variant: GridVariant::Killer,
             killer_cages,
-        }
+        };
+        grid.recalculate_candidates();
+        grid
     }
 
     /// Restore constraints after deserialization
@@ -232,10 +237,7 @@ impl Grid {
 
         let previous = self.cells[pos.row][pos.col].value();
         self.cells[pos.row][pos.col].set_value(Some(value));
-        self.update_candidates_after_move(pos, value);
-        if let Some(previous) = previous.filter(|&old| old != value) {
-            self.restore_candidates_after_clear(pos, previous);
-        }
+        self.update_peer_candidates(pos, previous, Some(value));
         Ok(())
     }
 
@@ -246,8 +248,9 @@ impl Grid {
 
     /// Set a cell as a given (part of the puzzle)
     pub fn set_given(&mut self, pos: Position, value: u8) {
+        let previous = self.get(pos);
         self.cells[pos.row][pos.col] = Cell::new_given(value);
-        self.update_candidates_after_move(pos, value);
+        self.update_peer_candidates(pos, previous, Some(value));
     }
 
     /// Clear a cell (if not given)
@@ -266,7 +269,7 @@ impl Grid {
 
         // Restore candidates that may have been removed by this cell
         if let Some(value) = old_value {
-            self.restore_candidates_after_clear(pos, value);
+            self.update_peer_candidates(pos, Some(value), None);
         }
 
         Ok(())
@@ -274,30 +277,61 @@ impl Grid {
 
     /// Update candidates in affected cells after a move
     pub fn update_candidates_after_move(&mut self, pos: Position, value: u8) {
-        for constraint in self.constraints.iter() {
-            for affected_pos in constraint.affected_cells(pos) {
-                self.cells[affected_pos.row][affected_pos.col].remove_candidate(value);
+        self.update_peer_candidates(pos, None, Some(value));
+    }
+
+    fn update_peer_candidates(&mut self, pos: Position, old: Option<u8>, new: Option<u8>) {
+        if self.has_classic_sudoku_constraints() {
+            for &index in &CLASSIC_PEERS[pos_to_idx(pos)] {
+                let peer = idx_to_pos(index as usize);
+                if let Some(value) = new {
+                    self.cell_mut(peer).remove_candidate(value);
+                }
+                if let Some(value) = old.filter(|&value| Some(value) != new) {
+                    if self.compute_candidates(peer).contains(value) {
+                        self.cell_mut(peer).add_candidate(value);
+                    }
+                }
+            }
+            return;
+        }
+
+        // Sums and ordered paths can change the legality of multiple digits.
+        // Restore only newly legal digits so unrelated eliminations survive.
+        let mut after = self.values();
+        after[pos.row][pos.col] = new;
+        let mut before = after;
+        before[pos.row][pos.col] = old;
+        let mut visited = [[false; 9]; 9];
+        for rule in self.constraints.iter() {
+            for peer in rule.affected_cells(pos) {
+                if visited[peer.row][peer.col] || self.cell(peer).is_filled() {
+                    continue;
+                }
+                visited[peer.row][peer.col] = true;
+                let allowed = self.allowed_by_rules(&after, peer);
+                let restored = allowed.difference(&self.allowed_by_rules(&before, peer));
+                let notes = self
+                    .get_candidates(peer)
+                    .intersection(&allowed)
+                    .union(&restored);
+                self.cells[peer.row][peer.col].set_candidates(notes);
             }
         }
     }
 
-    /// Restore candidates in affected cells after clearing a cell
-    fn restore_candidates_after_clear(&mut self, pos: Position, value: u8) {
-        let values = self.values();
-
-        for constraint in self.constraints.iter() {
-            for affected_pos in constraint.affected_cells(pos) {
-                // A cleared row/column can overlap another constraint that still
-                // forbids this value. Restored candidates must satisfy every rule.
-                let can_restore = self
-                    .constraints
-                    .iter()
-                    .all(|rule| rule.validate(&values, affected_pos, value));
-                if can_restore && self.cells[affected_pos.row][affected_pos.col].is_empty() {
-                    self.cells[affected_pos.row][affected_pos.col].add_candidate(value);
-                }
+    fn allowed_by_rules(&self, values: &[[Option<u8>; 9]; 9], pos: Position) -> BitSet {
+        let mut candidates = BitSet::empty();
+        for digit in 1..=9 {
+            if self
+                .constraints
+                .iter()
+                .all(|rule| rule.validate(values, pos, digit))
+            {
+                candidates.insert(digit);
             }
         }
+        candidates
     }
 
     /// Compute valid candidates for a cell based on current grid state
@@ -307,15 +341,15 @@ impl Grid {
             return BitSet::empty();
         }
         let mut candidates = BitSet::all_9();
-        let values = self.values();
-        for constraint in self.constraints.iter() {
-            for affected_pos in constraint.affected_cells(pos) {
-                if let Some(v) = values[affected_pos.row][affected_pos.col] {
-                    candidates.remove(v);
+        if self.has_classic_sudoku_constraints() {
+            for &index in &CLASSIC_PEERS[pos_to_idx(pos)] {
+                if let Some(value) = self.get(idx_to_pos(index as usize)) {
+                    candidates.remove(value);
                 }
             }
+            return candidates;
         }
-        candidates
+        self.allowed_by_rules(&self.values(), pos)
     }
 
     /// Get candidates for a cell
@@ -325,28 +359,35 @@ impl Grid {
 
     /// Recalculate all candidates based on current values
     pub fn recalculate_candidates(&mut self) {
-        // First, reset all empty cells to have all candidates
-        for row in 0..9 {
-            for col in 0..9 {
-                if self.cells[row][col].is_empty() {
-                    self.cells[row][col].set_candidates(BitSet::all_9());
+        if self.has_classic_sudoku_constraints() {
+            // Build occupancy once, then subtract three masks per empty cell.
+            let mut rows = [BitSet::empty(); 9];
+            let mut cols = [BitSet::empty(); 9];
+            let mut boxes = [BitSet::empty(); 9];
+            for pos in Position::all_9x9() {
+                if let Some(value) = self.get(pos) {
+                    rows[pos.row].insert(value);
+                    cols[pos.col].insert(value);
+                    boxes[pos.box_index()].insert(value);
                 }
             }
+            for pos in Position::all_9x9() {
+                if self.cell(pos).is_empty() {
+                    let used = rows[pos.row]
+                        .union(&cols[pos.col])
+                        .union(&boxes[pos.box_index()]);
+                    self.cell_mut(pos)
+                        .set_candidates(BitSet::all_9().difference(&used));
+                }
+            }
+            return;
         }
 
-        // Then remove candidates based on filled cells
         let values = self.values();
-        #[allow(clippy::needless_range_loop)]
-        for row in 0..9 {
-            for col in 0..9 {
-                if let Some(value) = values[row][col] {
-                    let pos = Position::new(row, col);
-                    for constraint in self.constraints.iter() {
-                        for affected_pos in constraint.affected_cells(pos) {
-                            self.cells[affected_pos.row][affected_pos.col].remove_candidate(value);
-                        }
-                    }
-                }
+        for pos in Position::all_9x9() {
+            if self.cell(pos).is_empty() {
+                let allowed = self.allowed_by_rules(&values, pos);
+                self.cell_mut(pos).set_candidates(allowed);
             }
         }
     }
@@ -487,29 +528,19 @@ impl Grid {
 
     /// Parse a grid from a string (81 characters, 0 or . for empty)
     pub fn from_string(s: &str) -> Option<Self> {
-        let chars: Vec<char> = s.chars().filter(|c| !c.is_whitespace()).collect();
-
-        if chars.len() != 81 {
-            return None;
-        }
-
+        let mut chars = s.chars().filter(|c| !c.is_whitespace());
         let mut grid = Grid::new_classic();
-
-        for (i, c) in chars.iter().enumerate() {
-            let row = i / 9;
-            let col = i % 9;
-            let pos = Position::new(row, col);
-
-            match c {
-                '1'..='9' => {
-                    let value = c.to_digit(10)? as u8;
-                    grid.set_given(pos, value);
-                }
-                '0' | '.' => {} // Empty cell
+        // Populate clues directly. One final pass covers the entire board.
+        for pos in Position::all_9x9() {
+            match chars.next()? {
+                digit @ '1'..='9' => *grid.cell_mut(pos) = Cell::new_given(digit as u8 - b'0'),
+                '0' | '.' => {}
                 _ => return None,
             }
         }
-
+        if chars.next().is_some() {
+            return None;
+        }
         grid.recalculate_candidates();
         Some(grid)
     }

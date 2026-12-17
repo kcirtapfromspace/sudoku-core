@@ -17,9 +17,12 @@
   - `value: Option<u8>`
   - `given: bool` (part of the original puzzle)
   - `candidates: BitSet` (1-9)
-- `Grid::recalculate_candidates()` recomputes candidates for every empty cell by:
-  1. Resetting all empty cells to all candidates (1-9)
-  2. Removing candidates that violate any constraint based on filled values
+- `Grid::compute_candidates(pos)` returns legal digits without changing pencil marks.
+- `Grid::recalculate_candidates()` replaces the notes in every empty cell with
+  legal digits. Classic grids combine row, column, and box masks. Variant grids
+  test each digit against the active rules, including sums and ordered paths.
+- Replacing a clue or a player entry restores newly legal digits in affected
+  cells while keeping unrelated manual eliminations.
 
 ### Constraints (Variants)
 
@@ -186,8 +189,8 @@ Use `Generator::with_seed(seed)` to generate deterministic sequences for tests a
 
 ## Performance measurements
 
-Run `cargo run --release --locked --example performance` for fixed-seed generation
-and capped solution-counting timings. See [performance notes](docs/performance.md)
+Run `cargo run --release --locked --example performance` for grid operations,
+fixed-seed generation, and capped solution-counting timings. See [performance notes](docs/performance.md)
 for the measured improvements, implementation scope, and comparison method.
 
 ## Tests and coverage

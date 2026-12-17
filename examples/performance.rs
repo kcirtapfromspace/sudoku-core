@@ -12,7 +12,46 @@ const SOLUTION: &str =
 
 fn main() {
     let mode = std::env::args().nth(1).unwrap_or_else(|| "all".into());
-    assert!(matches!(mode.as_str(), "all" | "count" | "generate"));
+    assert!(matches!(
+        mode.as_str(),
+        "all" | "count" | "generate" | "grid"
+    ));
+    if mode == "grid" || mode == "all" {
+        for (name, puzzle) in [("easy", EASY), ("hard", HARD)] {
+            let mut grid = Grid::from_string(puzzle).unwrap();
+            let iterations = 20_000;
+            let start = Instant::now();
+            for _ in 0..iterations {
+                black_box(Grid::from_string(black_box(puzzle)).unwrap());
+            }
+            let parse = start.elapsed();
+            let start = Instant::now();
+            for _ in 0..iterations {
+                black_box(&mut grid).recalculate_candidates();
+            }
+            let recalc = start.elapsed();
+            let start = Instant::now();
+            for _ in 0..iterations {
+                for pos in Position::all_9x9() {
+                    black_box(grid.compute_candidates(pos));
+                }
+            }
+            let query = start.elapsed();
+            for (op, time) in [
+                ("parse", parse),
+                ("recalculate", recalc),
+                ("query-81", query),
+            ] {
+                println!(
+                    "grid/{name}/{op}: {:.3} us/puzzle",
+                    time.as_secs_f64() * 1e6 / iterations as f64
+                );
+            }
+        }
+        if mode == "grid" {
+            return;
+        }
+    }
     let solver = Solver::new();
 
     if mode != "generate" {

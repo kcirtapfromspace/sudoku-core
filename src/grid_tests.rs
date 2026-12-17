@@ -159,3 +159,42 @@ fn serialized_input_cannot_set_constraint_provenance() {
     assert!(grid.constraints().is_empty());
     assert!(!grid.has_standard_sudoku_constraints());
 }
+
+#[test]
+fn replacing_a_clue_releases_only_legal_candidates() {
+    let mut grid = Grid::new_classic();
+    let clue = Position::new(0, 0);
+    grid.set_given(clue, 5);
+    grid.set_given(Position::new(4, 4), 5);
+    grid.set_given(clue, 7);
+    assert!(grid.cell(clue).is_given());
+    assert!(grid.get_candidates(Position::new(0, 1)).contains(5));
+    assert!(!grid.get_candidates(Position::new(0, 4)).contains(5));
+    for pos in Position::all_9x9() {
+        assert_eq!(grid.get_candidates(pos), grid.compute_candidates(pos));
+    }
+}
+
+#[test]
+fn classic_candidates_match_independent_rules_across_clue_densities() {
+    let mut classic = Grid::new_classic();
+    let mut reference = Grid::new_with_constraints(classic_constraints());
+    // Walk all positions in a permuted order, including conflicting givens.
+    for step in 0..81 {
+        let index = (step * 37) % 81;
+        let pos = Position::new(index / 9, index % 9);
+        let value = (step % 9 + 1) as u8;
+        classic.set_given(pos, value);
+        reference.set_given(pos, value);
+        for p in Position::all_9x9() {
+            assert_eq!(classic.get_candidates(p), reference.get_candidates(p));
+        }
+        classic.clear_all_candidates();
+        classic.recalculate_candidates();
+        for p in Position::all_9x9() {
+            let expected = reference.compute_candidates(p);
+            assert_eq!(classic.get_candidates(p), expected);
+            assert_eq!(classic.compute_candidates(p), expected);
+        }
+    }
+}

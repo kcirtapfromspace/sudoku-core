@@ -49,10 +49,34 @@ every seed, difficulty, variant, or platform. Advanced logical rating searches
 remain part of generation cost. All 15 generated benchmark puzzles have the same
 fingerprints before and after the changes.
 
+## Classic grid operations
+
+The parser reads each clue once and rebuilds candidates after all clues are in
+place. A rebuild records the occupied digits in 27 masks. Each empty cell
+subtracts its row, column, and box masks from the full set of digits. A single
+query visits the 20 distinct peers using the same table as the hint solver.
+
+These measurements compare `b03fcf88` with the updated engine on Apple Silicon
+using Rust 1.99.0 in release mode. Each entry is the median of five alternating
+runs of the same benchmark, with 20,000 iterations per fixture per run.
+The numbers measure engine operations in isolation.
+
+| Operation | Easy before → after (µs) | Hard before → after (µs) |
+| --- | ---: | ---: |
+| Parse an 81-character puzzle | 6.932 → 0.284 | 4.714 → 0.275 |
+| Rebuild all candidates | 3.244 → 0.109 | 2.175 → 0.108 |
+| Query all 81 cells individually | 7.150 → 0.886 | 8.261 → 0.876 |
+
+Using the same five runs, generation averaged across seeds 42, 99, and 314
+went from 27.85 to 23.06 ms per Hard puzzle and 62.04 to 51.24 ms per Expert
+puzzle. Fingerprints matched at all five difficulties. Capped solution counting
+on the Hard fixture changed by less than 2%.
+
 ## Reproduce and validate
 
 ```sh
 cargo run --release --locked --example performance
+cargo run --release --locked --example performance -- grid
 cargo run --release --locked --example performance -- count
 cargo run --release --locked --example performance -- generate
 cargo test --all-targets --all-features --profile coverage --locked
